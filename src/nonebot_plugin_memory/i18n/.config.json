@@ -1,0 +1,6 @@
+{
+  "name": "nonebot_plugin_memory",
+  "require": [
+    "nbp-memory"
+  ]
+}

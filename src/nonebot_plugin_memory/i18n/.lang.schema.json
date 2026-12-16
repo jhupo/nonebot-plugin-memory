@@ -1,0 +1,96 @@
+{
+  "title": "Lang Schema",
+  "description": "Schema for lang file",
+  "type": "object",
+  "properties": {
+    "nbp-memory": {
+      "title": "Nbp-memory",
+      "description": "Scope 'nbp-memory' of lang item",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "title": "Error",
+          "description": "Scope 'error' of lang item",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "invalid_evidence": {
+              "title": "invalid_evidence",
+              "description": "value of lang item type 'invalid_evidence'",
+              "type": "string"
+            },
+            "retrieval_unavailable": {
+              "title": "retrieval_unavailable",
+              "description": "value of lang item type 'retrieval_unavailable'",
+              "type": "string"
+            },
+            "context_render": {
+              "title": "context_render",
+              "description": "value of lang item type 'context_render'",
+              "type": "string"
+            },
+            "extension_unavailable": {
+              "title": "extension_unavailable",
+              "description": "value of lang item type 'extension_unavailable'",
+              "type": "string"
+            },
+            "memory_not_ready": {
+              "title": "memory_not_ready",
+              "description": "value of lang item type 'memory_not_ready'",
+              "type": "string"
+            },
+            "access_denied": {
+              "title": "access_denied",
+              "description": "value of lang item type 'access_denied'",
+              "type": "string"
+            },
+            "storage": {
+              "title": "storage",
+              "description": "value of lang item type 'storage'",
+              "type": "string"
+            },
+            "invalid_configuration": {
+              "title": "invalid_configuration",
+              "description": "value of lang item type 'invalid_configuration'",
+              "type": "string"
+            },
+            "revision_conflict": {
+              "title": "revision_conflict",
+              "description": "value of lang item type 'revision_conflict'",
+              "type": "string"
+            },
+            "idempotency_conflict": {
+              "title": "idempotency_conflict",
+              "description": "value of lang item type 'idempotency_conflict'",
+              "type": "string"
+            }
+          }
+        },
+        "plugin": {
+          "title": "Plugin",
+          "description": "Scope 'plugin' of lang item",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "title": "name",
+              "description": "value of lang item type 'name'",
+              "type": "string"
+            },
+            "description": {
+              "title": "description",
+              "description": "value of lang item type 'description'",
+              "type": "string"
+            },
+            "usage": {
+              "title": "usage",
+              "description": "value of lang item type 'usage'",
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "$schema": "./.lang.schema.json",
+  "nbp-memory": {
+    "error": {
+      "invalid_evidence": "提供的证据无法通过校验。",
+      "retrieval_unavailable": "请求的检索模式当前不可用。",
+      "context_render": "无法安全地渲染必需的记忆上下文。",
+      "extension_unavailable": "必需的记忆扩展当前不可用。",
+      "memory_not_ready": "记忆尚未就绪。",
+      "access_denied": "当前操作未获授权。",
+      "storage": "记忆存储操作失败。",
+      "invalid_configuration": "记忆插件配置无效。",
+      "revision_conflict": "操作期间记忆状态已发生变化。",
+      "idempotency_conflict": "该请求标识已用于不同的输入。"
+    },
+    "plugin": {
+      "name": "记忆",
+      "description": "为宿主插件提供长期记忆、检索与上下文构建能力。",
+      "usage": "先 require(\"nonebot_plugin_memory\")，再通过 get_memory() 配置授权策略并调用记忆接口。"
+    }
+  }
+}

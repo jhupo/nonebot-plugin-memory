@@ -19,6 +19,11 @@
               "title": "memory_not_ready",
               "description": "value of lang item type 'memory_not_ready'",
               "type": "string"
+            },
+            "conflict": {
+              "title": "conflict",
+              "description": "value of lang item type 'conflict'",
+              "type": "string"
             }
           }
         },

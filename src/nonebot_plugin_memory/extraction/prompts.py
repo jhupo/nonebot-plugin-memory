@@ -1,7 +1,5 @@
 """Structured two-stage learning. Model output is never a database command."""
 
-import asyncio
-import json
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -29,7 +27,7 @@ class Observation(Output):
     quote: str = Field(min_length=1)
 
 
-class Observations(Output):
+class ExtractionResult(Output):
     candidates: list[Observation] = Field(max_length=64)
 
 
@@ -40,55 +38,5 @@ class Decision(Output):
     content: str | None
 
 
-class Decisions(Output):
+class ConsolidationResult(Output):
     decisions: list[Decision] = Field(max_length=64)
-
-
-async def generate(model, prompt, data, output):
-    async with asyncio.timeout(90):
-        value = await model.generate(
-            instructions=prompt, input=json.dumps(data, ensure_ascii=False), schema=output.model_json_schema()
-        )
-    return output.model_validate(value)
-
-
-async def extract(model, turns, guidance):
-    result = await generate(model, EXTRACT, {"turns": turns, "guidance": guidance}, Observations)
-    sources = {t["turn_id"]: t for t in turns}
-    evidence = []
-    for candidate in result.candidates:
-        text = sources.get(candidate.turn_id, {}).get(candidate.role, "")
-        start = text.find(candidate.quote)
-        if (
-            start < 0
-            or start != text.rfind(candidate.quote)
-            or not candidate.quote.strip()
-            or not candidate.content.strip()
-        ):
-            raise ValueError("Expected a unique verbatim quote and nonblank observation")
-        evidence.append(
-            dict(turn=candidate.turn_id, role=candidate.role, start=start, end=start + len(candidate.quote))
-        )
-    return result.candidates, evidence
-
-
-async def consolidate(model, candidates, entries):
-    data = {
-        "candidates": [{"id": i, **c.model_dump()} for i, c in enumerate(candidates)],
-        "memories": [{"id": e.id, "content": e.content, "key": e.key} for e in entries],
-    }
-    result = await generate(model, CONSOLIDATE, data, Decisions)
-    covered = [i for d in result.decisions for i in d.candidate_ids]
-    if sorted(covered) != list(range(len(candidates))):
-        raise ValueError("Incomplete or overlapping decisions")
-    available = {e.id for e in entries}
-    for d in result.decisions:
-        if d.action == "update":
-            if d.target_id not in available:
-                raise ValueError("Unknown or repeated target")
-            available.remove(d.target_id)
-        elif d.target_id is not None:
-            raise ValueError("Only updates can reference a target")
-        if d.action != "skip" and not (d.content and d.content.strip()):
-            raise ValueError("Missing decision content")
-    return result.decisions

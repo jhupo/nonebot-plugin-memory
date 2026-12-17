@@ -2,7 +2,8 @@
   "$schema": "./.lang.schema.json",
   "nbp-memory": {
     "error": {
-      "memory_not_ready": "记忆尚未就绪。"
+      "memory_not_ready": "记忆尚未就绪。",
+      "conflict": "记忆或对话状态发生冲突，请核对后重试。"
     },
     "plugin": {
       "name": "记忆",

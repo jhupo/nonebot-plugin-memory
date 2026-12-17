@@ -22,11 +22,11 @@ def migrate(connection):
 async def sessions(monkeypatch):
     import nonebot_plugin_orm as orm
 
-    from nonebot_plugin_memory.storage.models import Space
+    from nonebot_plugin_memory.storage.models import MemoryScope
 
     engine = create_async_engine("sqlite+aiosqlite://")
     async with engine.begin() as conn:
-        await conn.run_sync(Space.metadata.create_all)
+        await conn.run_sync(MemoryScope.metadata.create_all)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     monkeypatch.setattr(orm, "get_session", factory)
     yield factory

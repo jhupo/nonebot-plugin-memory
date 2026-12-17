@@ -15,6 +15,7 @@ from sqlalchemy import URL
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from nonebot_plugin_memory import Memory, MemoryConfig
+from nonebot_plugin_memory.search import refresh
 
 
 @pytest.fixture
@@ -103,12 +104,27 @@ async def test_atomic_scope_and_search(postgres_url, monkeypatch):
         async with engine.begin() as connection:
             await connection.run_sync(migrate)
         monkeypatch.setattr(orm, "get_session", async_sessionmaker(engine, expire_on_commit=False))
-        memory = Memory(MemoryConfig())
+
+        class Embeddings:
+            model_id = "test"
+
+            async def embed(self, texts):
+                return [[1.0] for _ in texts]
+
+        embeddings = Embeddings()
+        memory = Memory(MemoryConfig(memory_turn_retention_days=1))
+        memory.use_embeddings(embeddings)
         rows = await asyncio.gather(
             *(memory.remember("project", f"connection timeout {i}", key="error") for i in range(6))
         )
         assert len({row.id for row in rows}) == 1
         for mode in ("fulltext", "keyword"):
             assert (await memory.search("project", "timeout", mode=mode))[0].id == rows[0].id
+        await memory.remember("other", "another record")
+        await refresh(embeddings)
+        assert (await memory.search("project", "timeout", mode="semantic"))[0].id == rows[0].id
+        await memory.record("chat", scope="project", user="keep me", assistant="ok")
+        assert await memory.forget("project", rows[0].id)
+        assert not await memory.search("project", "timeout", mode="hybrid")
     finally:
         await engine.dispose()

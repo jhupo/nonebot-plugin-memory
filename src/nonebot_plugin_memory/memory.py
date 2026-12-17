@@ -5,18 +5,17 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 
-import nonebot_plugin_orm as orm
 from nonebot import logger
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import extraction, search
-from .config import MemoryConfig, SearchMode
+from . import search
+from .config import POLL_SECONDS, MemoryConfig, SearchMode
 from .context import render
 from .exceptions import MemoryNotReadyError
+from .extraction import learning
 from .model import EmbeddingModel, LanguageModel
 from .storage import conversations, entries
-from .storage.models import Item
-from .types import Candidate, MemoryEntry
+from .types import Candidate, MemoryEntry, require_text
 
 
 class Memory:
@@ -24,18 +23,26 @@ class Memory:
 
     def __init__(self, config: MemoryConfig):
         self.config = config
+        self._started = False
         self._model: LanguageModel | None = None
         self._embeddings: EmbeddingModel | None = None
         self._count: Callable[[str], int] = lambda s: len(s.encode())
 
+    def _check_setup(self):
+        if self._started:
+            raise RuntimeError("Configure memory before startup")
+
     def use_model(self, model: LanguageModel) -> None:
+        self._check_setup()
         self._model = model
 
     def use_embeddings(self, model: EmbeddingModel) -> None:
-        entries.required(model.model_id)
+        self._check_setup()
+        require_text(model.model_id)
         self._embeddings = model
 
     def use_token_counter(self, count: Callable[[str], int]) -> None:
+        self._check_setup()
         self._count = count
 
     def _start(self, group):
@@ -44,9 +51,10 @@ class Memory:
         if self.config.memory_extraction_enabled:
             if self._model is None or not self.config.memory_turn_retention_days:
                 raise MemoryNotReadyError("Automatic extraction requires a model and turn retention")
-            group.start_soon(extraction.run, self.config, self._model)
+            group.start_soon(learning.run, self.config, self._model)
         if self.config.memory_turn_retention_days or self._embeddings:
             group.start_soon(self._maintain)
+        self._started = True
 
     async def _maintain(self):
         while True:
@@ -59,23 +67,16 @@ class Memory:
                     await search.refresh(self._embeddings)
                 except Exception as error:
                     logger.warning("Memory indexing failed: {}", type(error).__name__)
-            await asyncio.sleep(30)
+            await asyncio.sleep(POLL_SECONDS)
 
     async def remember(self, scope: str, content: str, *, key: str | None = None) -> MemoryEntry:
-        async with entries.write(scope) as (db, space):
-            return await entries.save(db, space, content, key=key)
+        return await entries.store(scope, content, key=key)
 
     async def get(self, scope: str, entry_id: str) -> MemoryEntry | None:
-        async with orm.get_session() as db:
-            row = await entries.find(db, scope, entry_id)
-            return row.entry() if row else None
+        return await entries.get(scope, entry_id)
 
     async def update(self, scope: str, entry_id: str, *, content: str) -> MemoryEntry:
-        async with entries.write(scope) as (db, space):
-            row = await entries.find(db, scope, entry_id)
-            if not row:
-                raise LookupError("Unknown memory")
-            return await entries.save(db, space, content, item=row)
+        return await entries.store(scope, content, entry_id=entry_id)
 
     async def forget(self, scope: str, entry_id: str) -> bool:
         return await entries.forget(scope, entry_id)
@@ -121,7 +122,7 @@ class Memory:
     async def extract(self, conversation_id: str, *, scope: str | None = None, instructions: str | None = None) -> None:
         if self._model is None:
             raise MemoryNotReadyError("Extraction requires a language model")
-        await extraction.process(
+        await learning.process(
             self.config,
             self._model,
             conversation_id if scope is None else scope,
@@ -131,17 +132,15 @@ class Memory:
         )
 
     async def candidates(self, scope: str) -> list[Candidate]:
-        return await extraction.candidates(scope)
+        return await entries.candidates(scope)
 
     async def accept(self, scope: str, candidate_id: str) -> MemoryEntry:
-        return await extraction.review(scope, candidate_id, True)
+        return await entries.review(scope, candidate_id, True)
 
     async def reject(self, scope: str, candidate_id: str) -> None:
-        await extraction.review(scope, candidate_id, False)
+        await entries.review(scope, candidate_id, False)
 
     async def list(self, scope: str, *, limit: int = 20) -> list[MemoryEntry]:
         if limit < 1:
             raise ValueError("Expected positive limit")
-        async with orm.get_session() as db:
-            rows = await db.scalars(entries.visible(scope).order_by(Item.updated_at.desc(), Item.id).limit(limit))
-            return [row.entry() for row in rows]
+        return await entries.recent(scope, limit)

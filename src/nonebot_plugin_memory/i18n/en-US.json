@@ -2,7 +2,8 @@
   "$schema": "./.lang.schema.json",
   "nbp-memory": {
     "error": {
-      "memory_not_ready": "Memory is not ready."
+      "memory_not_ready": "Memory is not ready.",
+      "conflict": "Memory or conversation state conflicts with this operation. Check it before retrying."
     },
     "plugin": {
       "name": "Memory",

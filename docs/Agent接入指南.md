@@ -96,4 +96,6 @@ await memory.extract("chat-1", scope="project:demo")
 
 ## 6. 可选向量模型
 
-`memory.use_embeddings(model)` 接收提供 `model_id: str` 与 `async embed(texts: list[str]) -> list[list[float]]` 的对象。模型标识应包含版本和维数，更换向量空间必须换标识。返回顺序与输入一致，每个向量应有限且非零。用 `search(scope, query, mode="hybrid")` 开启混合搜索；自动注入另设 `MEMORY_RECALL_MODE=hybrid`。
+在宿主插件加载阶段装配模型和计数函数，不能等到首个对话请求再设置。`memory.use_embeddings(model)` 接收提供 `model_id: str` 与 `async embed(texts: list[str]) -> list[list[float]]` 的对象。模型标识应包含版本和维数，更换向量空间必须换标识。返回顺序与输入一致，每个向量应有限且非零。用 `search(scope, query, mode="hybrid")` 开启混合搜索；调用 `recall` 时要使用混合模式则另设 `MEMORY_RECALL_MODE=hybrid`。
+
+写入、编辑或切换向量模型后，需要等待后台索引。`semantic` 在索引就绪前可能返回空列表；要求新写入的内容立即可按关键词查到时，使用 `keyword` 或 `hybrid`。查询不会触发文档向量生成。

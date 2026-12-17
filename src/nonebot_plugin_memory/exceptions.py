@@ -8,3 +8,6 @@ class MemoryNotReadyError(RuntimeError):
 
 class ConflictError(RuntimeError):
     """A concurrent change or conflicting replay prevents this operation."""
+
+    message = Lang.nbp_memory.error.conflict
+    code = "conflict"

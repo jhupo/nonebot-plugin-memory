@@ -6,7 +6,8 @@
         {
           "subtype": "error",
           "types": [
-            "memory_not_ready"
+            "memory_not_ready",
+            "conflict"
           ]
         },
         {

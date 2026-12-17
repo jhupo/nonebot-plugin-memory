@@ -117,14 +117,14 @@ async def test_auto_worker_threshold_and_retention(sessions):
 
     from sqlalchemy import select, update
 
-    from nonebot_plugin_memory import extraction
+    from nonebot_plugin_memory.extraction import learning
     from nonebot_plugin_memory.storage.conversations import cleanup
     from nonebot_plugin_memory.storage.models import Turn, now
 
     model = Model()
     m = memory(model)
     await m.record("auto", user="Rust", assistant="ok")
-    task = asyncio.create_task(extraction.run(m.config, model))
+    task = asyncio.create_task(learning.run(m.config, model))
     try:
         async with asyncio.timeout(5):
             while not await m.list("auto"):
@@ -146,9 +146,8 @@ async def test_reclaim_after_restart_and_reject_stale_writer(sessions):
 
     from sqlalchemy import update
 
-    from nonebot_plugin_memory.extraction import commit
-    from nonebot_plugin_memory.storage.conversations import claim
-    from nonebot_plugin_memory.storage.models import Dialog, now
+    from nonebot_plugin_memory.storage.conversations import claim, commit
+    from nonebot_plugin_memory.storage.models import Conversation, now
 
     m = memory(Model())
     await m.record("c", user="Rust", assistant="ok")
@@ -156,7 +155,7 @@ async def test_reclaim_after_restart_and_reject_stale_writer(sessions):
     with pytest.raises(ConflictError):
         await m.extract("c")
     async with sessions.begin() as db:
-        await db.execute(update(Dialog).values(available=now() - timedelta(seconds=1)))
+        await db.execute(update(Conversation).values(available=now() - timedelta(seconds=1)))
     await m.extract("c")
     with pytest.raises(ConflictError):
         await commit(first, [], [], False)
@@ -172,3 +171,100 @@ async def test_failed_batch_does_not_block_another_conversation():
     assert await pending(m.config) == [("good", "good")]
     await m.extract("good")
     assert not await m.list("bad") and len(await m.list("good")) == 1
+
+
+async def test_forget_does_not_erase_unrelated_turns(sessions):
+    from sqlalchemy import select
+
+    from nonebot_plugin_memory.storage.models import Turn
+
+    m = memory(Model())
+    item = await m.remember("s", "Go")
+    await m.record("chat", scope="s", user="Google Calendar", assistant="ok")
+    await m.forget("s", item.id)
+    async with sessions() as db:
+        assert await db.scalar(select(Turn.user)) == "Google Calendar"
+
+
+async def test_preserve_expiry_on_edit(sessions):
+    from datetime import timedelta
+
+    from sqlalchemy import select, update
+
+    from nonebot_plugin_memory.storage import models
+
+    m = memory(Model())
+    entry = await m.remember("s", "original", key="k")
+    table = models.MemoryRecord
+    deadline = models.now() + timedelta(hours=1)
+    async with sessions.begin() as db:
+        await db.execute(update(table).values(expires_at=deadline))
+    await m.update("s", entry.id, content="new")
+    await m.remember("s", "different", key="k")
+    async with sessions() as db:
+        assert await db.scalar(select(table.expires_at)) == deadline.replace(tzinfo=None)
+    async with sessions.begin() as db:
+        await db.execute(update(table).values(expires_at=models.now() - timedelta(days=1)))
+    replacement = await m.remember("s", "different", key="k")
+    assert replacement.id != entry.id and await m.get("s", entry.id) is None
+
+
+async def test_forget_during_learning_blocks_replay_but_not_new_instruction():
+    model = Model()
+    m = memory(model)
+    item = await m.remember("s", "prefer Rust")
+    await m.record("s", user="Use Rust", assistant="ok")
+    model.hook = lambda: m.forget("s", item.id)
+    with pytest.raises(ConflictError):
+        await m.extract("s")
+    model.hook = None
+    await m.extract("s")
+    assert not await m.list("s")
+    await m.record("s", user="Rust", assistant="ok")
+    await m.extract("s")
+    assert len(await m.list("s")) == 1
+
+
+async def test_redacted_turn_keeps_other_text_and_replay_identity(sessions):
+    from sqlalchemy import select
+
+    from nonebot_plugin_memory.storage.models import Turn
+
+    m = memory(Model())
+    await m.record("s", user="Rust and Go", assistant="ok", turn_id="one")
+    await m.extract("s")
+    await m.forget("s", (await m.list("s"))[0].id)
+    await m.record("s", user="Rust and Go", assistant="ok", turn_id="one")
+    with pytest.raises(ConflictError):
+        await m.record("s", user="rust and Go", assistant="ok", turn_id="one")
+    async with sessions() as db:
+        assert await db.scalar(select(Turn.user)) == "     and Go"
+    assert not await pending(m.config)
+
+
+async def test_retry_isolated_from_new_turns_and_recovers_after_five_failures(sessions):
+    from sqlalchemy import update
+
+    from nonebot_plugin_memory.extraction.learning import process
+    from nonebot_plugin_memory.storage.models import Turn, now
+
+    class Unavailable(Model):
+        async def generate(self, **kwargs):
+            raise TimeoutError
+
+    m = memory(Unavailable())
+    await m.record("s", user="Rust", assistant="ok")
+    for _ in range(5):
+        with pytest.raises(TimeoutError):
+            await m.extract("s")
+    assert not await pending(m.config)
+    await m.record("s", user="skip", assistant="ok")
+    assert await pending(m.config) == [("s", "s")]
+    model = Model()
+    await process(m.config, model, "s", "s")
+    assert not await m.list("s") and not await pending(m.config)
+    async with sessions.begin() as db:
+        await db.execute(update(Turn).where(~Turn.processed).values(retry_at=now()))
+    assert await pending(m.config) == [("s", "s")]
+    await process(m.config, model, "s", "s")
+    assert (await m.list("s"))[0].content == "prefer Rust"

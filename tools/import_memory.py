@@ -1,4 +1,4 @@
-"""One-time import from a stopped memory_0010 database into an empty memory_0011 database."""
+"""One-time import from a stopped memory_0010 database into an empty memory_0012 database."""
 
 import argparse
 import asyncio
@@ -30,7 +30,7 @@ def reviewed_data(db, plan):
         or not all(s.strip() for s in mapping.values())
     ):
         raise ValueError("Every scope needs a distinct destination")
-    spaces = [dict(scope=mapping[k], revision=v.revision, generation=v.generation) for k, v in scopes.items()]
+    spaces = [dict(scope=mapping[k], revision=v.revision) for k, v in scopes.items()]
     entries = []
     src = old["entries"].c
     for r in db.execute(
@@ -91,9 +91,7 @@ def reviewed_data(db, plan):
         conversation = pair["conversation"]
         if not conversation.strip() or type(pair["processed"]) is not bool:
             raise ValueError("Expected a conversation ID and processed flag")
-        dialogs[scope, conversation] = dict(
-            scope=scope, conversation=conversation, available=datetime.now(UTC), failures=0
-        )
+        dialogs[scope, conversation] = dict(scope=scope, conversation=conversation, available=datetime.now(UTC))
         messages.append(
             dict(
                 id=str(uuid4()),

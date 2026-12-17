@@ -1,6 +1,8 @@
 """Only durable domain state. No queue or SDK objects."""
 
+import json
 from datetime import UTC, datetime
+from hashlib import sha256
 from uuid import uuid4
 
 from nonebot_plugin_orm import Model
@@ -19,14 +21,13 @@ def uid() -> str:
     return str(uuid4())
 
 
-class Space(Model):
+class MemoryScope(Model):
     __tablename__ = "memory_spaces"
     scope: Mapped[str] = mapped_column(primary_key=True)
     revision: Mapped[int] = mapped_column(default=0)
-    generation: Mapped[int] = mapped_column(default=0)
 
 
-class Item(Model):
+class MemoryRecord(Model):
     __tablename__ = "memory_items"
     __table_args__ = (
         UniqueConstraint("scope", "key"),
@@ -54,13 +55,12 @@ class Item(Model):
         )
 
 
-class Dialog(Model):
+class Conversation(Model):
     __tablename__ = "memory_dialogs"
     scope: Mapped[str] = mapped_column(primary_key=True)
     conversation: Mapped[str] = mapped_column(primary_key=True)
     claim: Mapped[str | None]
     available: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-    failures: Mapped[int] = mapped_column(default=0)
 
 
 class Turn(Model):
@@ -78,10 +78,18 @@ class Turn(Model):
     instructions: Mapped[str | None]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    original_digest: Mapped[str | None]
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failures: Mapped[int] = mapped_column(default=0, server_default="0")
+    revocations: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
     processed: Mapped[bool] = mapped_column(default=False)
 
+    @staticmethod
+    def digest(user, assistant, instructions):
+        return sha256(json.dumps([user, assistant, instructions]).encode()).hexdigest()
 
-class Suggestion(Model):
+
+class MemoryCandidate(Model):
     __tablename__ = "memory_suggestions"
     id: Mapped[str] = mapped_column(primary_key=True, default=uid)
     scope: Mapped[str] = mapped_column(index=True)

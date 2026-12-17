@@ -4,18 +4,21 @@ from pathlib import Path
 from tarina.lang import lang
 
 from nonebot_plugin_memory import MemoryConfig
-from nonebot_plugin_memory.exceptions import MemoryNotReadyError
+from nonebot_plugin_memory.exceptions import ConflictError, MemoryNotReadyError
 from nonebot_plugin_memory.i18n import Lang
 
 
 def test_application_language_controls_existing_errors():
     selected = lang.current
     error = MemoryNotReadyError("internal state")
+    conflict = ConflictError("internal detail")
     try:
         lang.select("zh-CN")
         assert error.message() == "记忆尚未就绪。"
         assert Lang.nbp_memory.plugin.name() == "记忆"
+        assert conflict.message().startswith("记忆")
         lang.select("en-US")
+        assert conflict.message().startswith("Memory") and conflict.code == "conflict"
         assert error.message() == "Memory is not ready."
         assert error.code == "memory_not_ready"
         assert Lang.nbp_memory.plugin.name() == "Memory"

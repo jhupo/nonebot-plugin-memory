@@ -71,3 +71,26 @@ def test_reviewed_import_preserves_source_and_rejects_replay():
         assert json.loads(target.exec_driver_sql("SELECT evidence FROM memory_items").scalar())[0]["turn"] == message.id
         with pytest.raises(ValueError, match="empty"):
             restore(target, data)
+
+
+def test_upgrade_existing_dialog_and_message():
+    baseline = importlib.import_module("nonebot_plugin_memory.migrations.0001_initial")
+    retries = importlib.import_module("nonebot_plugin_memory.migrations.0002_turn_retries")
+    with sa.create_engine("sqlite://").begin() as db, Operations.context(MigrationContext.configure(db)):
+        baseline.upgrade()
+        db.exec_driver_sql("INSERT INTO memory_spaces VALUES ('s', 7, 3)")
+        db.exec_driver_sql("INSERT INTO memory_dialogs VALUES ('s','c',NULL,CURRENT_TIMESTAMP,5)")
+        db.exec_driver_sql(
+            "INSERT INTO memory_messages VALUES ('id','s','c','t','Rust','ok',NULL,CURRENT_TIMESTAMP,datetime('now','+1 day'),0)"
+        )
+        retries.upgrade()
+        assert db.exec_driver_sql("SELECT scope, revision FROM memory_spaces").one() == ("s", 7)
+        assert db.exec_driver_sql('SELECT "user", failures, retry_at, revocations FROM memory_messages').one() == (
+            "Rust",
+            0,
+            None,
+            "[]",
+        )
+        retries.downgrade()
+        assert db.exec_driver_sql('SELECT "user", processed FROM memory_messages').one() == ("Rust", 0)
+        assert db.exec_driver_sql("SELECT conversation FROM memory_dialogs").scalar() == "c"

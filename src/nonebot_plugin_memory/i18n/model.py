@@ -6,6 +6,7 @@ from tarina.lang.model import LangItem, LangModel
 
 class NbpMemoryError:
     memory_not_ready: LangItem = LangItem("nbp-memory", "error.memory_not_ready")
+    conflict: LangItem = LangItem("nbp-memory", "error.conflict")
 
 
 class NbpMemoryPlugin:

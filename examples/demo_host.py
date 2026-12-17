@@ -2,7 +2,6 @@
 
 import argparse
 import os
-import secrets
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -23,13 +22,9 @@ def temporary_bot(*, extraction: bool, review: bool = False):
             sqlalchemy_database_url=f"sqlite+aiosqlite:///{(root / 'demo.db').as_posix()}",
             sqlalchemy_engine_options={"poolclass": NullPool},
             alembic_startup_check=True,
-            memory_namespace="agents-demo",
-            memory_digest_key=secrets.token_hex(32),
-            memory_retention={"trace_days": 1},
+            memory_turn_retention_days=1,
             memory_extraction_enabled=extraction,
-            memory_review={"memory": "manual" if review else "auto"},
-            memory_worker={"poll_seconds": 0.1, "max_attempts": 1},
-            memory_skill_enabled=False,
+            memory_review="manual" if review else "auto",
         )
         nonebot.require("nonebot_plugin_memory")
         yield
@@ -56,15 +51,9 @@ def model_client():
     endpoint = os.environ.get("OPENAI_BASE_URL", "")
     url = urlsplit(endpoint)
     if not os.environ.get("OPENAI_API_KEY") or not (
-        url.scheme == "https"
-        and url.hostname
-        and url.username is None
-        and not url.query
-        and not url.fragment
+        url.scheme == "https" and url.hostname and url.username is None and not url.query and not url.fragment
     ):
-        raise ValueError(
-            "Set OPENAI_API_KEY and an HTTPS OPENAI_BASE_URL before using --model"
-        )
+        raise ValueError("Set OPENAI_API_KEY and an HTTPS OPENAI_BASE_URL before using --model")
     return AsyncOpenAI(
         base_url=endpoint,
         max_retries=0,

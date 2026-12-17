@@ -6,16 +6,7 @@
         {
           "subtype": "error",
           "types": [
-            "invalid_evidence",
-            "retrieval_unavailable",
-            "context_render",
-            "extension_unavailable",
-            "memory_not_ready",
-            "access_denied",
-            "storage",
-            "invalid_configuration",
-            "revision_conflict",
-            "idempotency_conflict"
+            "memory_not_ready"
           ]
         },
         {

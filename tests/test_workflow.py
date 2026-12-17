@@ -1,155 +1,174 @@
-"""Integration coverage for durable processing, without network model calls."""
-
-import asyncio
+import json
 
 import pytest
-from sqlalchemy import select
-from workflow_fixtures import enqueue
 
-from nonebot_plugin_memory import Memory, MemoryConfig, MemoryQuery
-from nonebot_plugin_memory.exceptions import RevisionConflictError
-from nonebot_plugin_memory.storage.models import (
-    EvidenceRow,
-    JobRow,
-    ObservationRow,
-    TurnRow,
-)
+from nonebot_plugin_memory import Memory, MemoryConfig
+from nonebot_plugin_memory.exceptions import ConflictError
+from nonebot_plugin_memory.storage.conversations import pending
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("sessions")]
 
 
-@pytest.mark.asyncio
-async def test_restart_consolidation_and_scrub(running):
-    memory, host, sessions = running
-    receipt = await enqueue(memory, host)
-    assert await memory._runtime.run_one("general")
-    async with sessions() as s:
-        job = await s.get(JobRow, receipt.job_ids[0])
-        assert job.state == "succeeded", job.error_kind
-        assert job.result["raw_memory"] == "notes"
-        ref = await s.scalar(select(EvidenceRow))
-        assert (ref.start, ref.end) == (3, 7)
-    await memory.stop()
-    await memory.start()
-    assert await memory._runtime.run_one("general")
-    assert not await memory._runtime.run_one("general")
-    assert host.calls == ["extraction", "consolidation"]
-    result = await memory.search(host.access, MemoryQuery(text="Rust"))
-    assert result.hits
-    entry_id = result.hits[0].entry_id
-    erasure = await memory.forget(host.access, entry_id=entry_id, request_id="erase")
-    new = await memory.remember(
-        host.access,
-        target=host.scope,
-        memory_key="lang",
-        content="Go",
-        category="fact",
-        request_id="new",
-    )
-    assert await memory._runtime.run_one("erasure")
-    status = await memory.get_erasure_status(host.access, erasure_id=erasure.erasure_id)
-    assert status.state == "completed"
-    assert (await memory.get_entry(host.access, entry_id=new.entry_id)).content == "Go"
-    async with sessions() as s:
-        parts = (await s.get(TurnRow, "t1")).content
-        assert parts[0]["text"] == "private" and parts[1] == {}
-        assert (await s.get(JobRow, receipt.job_ids[0])).result is None
-        assert await s.scalar(select(ObservationRow)) is None
+class Model:
+    def __init__(self, hook=None):
+        self.calls = []
+        self.hook = hook
+
+    async def generate(self, *, instructions, input, schema):
+        data = json.loads(input)
+        self.calls.append(data)
+        if "turns" in data:
+            if self.hook:
+                await self.hook()
+            t = data["turns"][0]
+            return {
+                "candidates": []
+                if t["user"] == "skip"
+                else [dict(content="prefer Rust", turn_id=t["turn_id"], role="user", quote="Rust")]
+            }
+        target = data["memories"][0]["id"] if data["memories"] else None
+        return {
+            "decisions": [
+                dict(action="update" if target else "add", target_id=target, content="prefer Rust", candidate_ids=[0])
+            ]
+        }
 
 
-@pytest.mark.asyncio
-async def test_revocation_during_model_call(running):
-    memory, host, sessions = running
-    receipt = await enqueue(memory, host)
-
-    async def revoke():
-        host.revoked = True
-
-    host.hook = revoke
-    await memory._runtime.run_one("general")
-    async with sessions() as s:
-        assert (await s.get(JobRow, receipt.job_ids[0])).state == "cancelled"
-        assert await s.scalar(select(ObservationRow)) is None
+def memory(model, review="auto"):
+    m = Memory(MemoryConfig(memory_turn_retention_days=1, memory_extraction_threshold=1, memory_review=review))
+    m.use_model(model)
+    return m
 
 
-@pytest.mark.asyncio
-async def test_explicit_correction_beats_inference(running):
-    memory, host, sessions = running
-    await enqueue(memory, host)
-    await memory._runtime.run_one("general")
-    await memory.remember(
-        host.access,
-        target=host.scope,
-        memory_key="lang",
-        content="Go",
-        category="fact",
-        request_id="new",
-    )
-    await memory._runtime.run_one("general")
-    assert (await memory.search(host.access, MemoryQuery())).hits[0].excerpt == "Go"
-    candidates = await memory.list_candidates(host.access, target=host.scope)
-    assert candidates.items[0].status == "needs_confirmation"
+async def test_dedup_and_extract():
+    model = Model()
+    m = memory(model)
+    for _ in range(2):
+        await m.record("c", scope="s", turn_id="1", user="Rust", assistant="ok", instructions="code")
+    with pytest.raises(ConflictError):
+        await m.record("c", scope="s", turn_id="1", user="other", assistant="ok")
+    assert await pending(m.config) == [("s", "c")]
+    await m.extract("c", scope="s")
+    await m.extract("c", scope="s")
+    assert len(model.calls) == 2 and model.calls[0]["guidance"] == ["code"]
+    assert (await m.list("s"))[0].content == "prefer Rust"
+    assert not await pending(m.config)
 
 
-@pytest.mark.asyncio
-async def test_clear_while_model_is_running(running):
-    memory, host, sessions = running
-    receipt = await enqueue(memory, host)
-
-    async def clear():
-        await memory.clear_scope(
-            host.access, target=host.scope, expected_generation=0, request_id="clear"
-        )
-
-    host.hook = clear
-    await memory._runtime.run_one("general")
-    await memory._runtime.run_one("erasure")
-    async with sessions() as s:
-        assert (await s.get(JobRow, receipt.job_ids[0])).state == "cancelled"
-        turn = await s.get(TurnRow, "t1")
-        assert turn.content == [] and turn.purged_at
-        assert not turn.actor_id and not turn.audience and not turn.run_id
-        assert await s.scalar(select(ObservationRow)) is None
+async def test_review_conflict_and_rejection():
+    m = memory(Model(), "manual")
+    item = await m.remember("a", "prefer Python")
+    await m.record("a", user="Rust", assistant="ok")
+    await m.extract("a")
+    (suggestion,) = await m.candidates("a")
+    assert await m.get("a", item.id) == item
+    await m.update("a", item.id, content="prefer C")
+    with pytest.raises(ConflictError):
+        await m.accept("a", suggestion.id)
+    await m.reject("a", suggestion.id)
+    await m.record("a", user="Rust", assistant="ok")
+    await m.extract("a")
+    accepted = await m.accept("a", (await m.candidates("a"))[0].id)
+    assert accepted.id == item.id and accepted.content == "prefer Rust"
 
 
-@pytest.mark.asyncio
-async def test_background_loop_forgets_without_explicit_claim(running):
-    original, host, sessions = running
-    await original.stop()
-    memory = Memory(
-        config=MemoryConfig(
-            memory_digest_key="secret",
-            memory_extraction_enabled=True,
-            memory_retention={"trace_days": 10},
-            memory_worker={"poll_seconds": 0.03},
-        )
-    )
-    memory.use_model(host)
-    memory.use_access_policy(host)
-    await memory.start()
+async def test_clear_during_inference():
+    m = memory(Model(lambda: m.clear("a")))
+    await m.record("a", user="Rust", assistant="ok")
+    with pytest.raises(ConflictError):
+        await m.extract("a")
+    assert not await m.list("a") and not await pending(m.config)
+
+
+async def test_late_turn_and_empty_result():
+    model = Model()
+    m = memory(model)
+    model.hook = lambda: m.record("a", user="skip", assistant="ok")
+    await m.record("a", user="Rust", assistant="ok")
+    await m.extract("a")
+    assert await pending(m.config) == [("a", "a")]
+    model.hook = None
+    await m.extract("a")
+    assert len(model.calls) == 3 and not await pending(m.config)
+
+
+async def test_ambiguous_evidence():
+    m = memory(Model())
+    await m.record("a", user="Rust Rust", assistant="ok")
+    with pytest.raises(ValueError, match="unique"):
+        await m.extract("a")
+    assert not await m.list("a")
+
+
+async def test_forget_revokes_pending_source_and_other_scopes_survive():
+    m = memory(Model())
+    entry = await m.remember("a", "Rust")
+    await m.remember("b", "Rust")
+    await m.record("a", user="Use Rust", assistant="ok")
+    assert await m.forget("a", entry.id)
+    await m.extract("a")
+    assert not await m.list("a")
+    assert len(await m.list("b")) == 1
+
+
+async def test_auto_worker_threshold_and_retention(sessions):
+    import asyncio
+    from datetime import timedelta
+
+    from sqlalchemy import select, update
+
+    from nonebot_plugin_memory import extraction
+    from nonebot_plugin_memory.storage.conversations import cleanup
+    from nonebot_plugin_memory.storage.models import Turn, now
+
+    model = Model()
+    m = memory(model)
+    await m.record("auto", user="Rust", assistant="ok")
+    task = asyncio.create_task(extraction.run(m.config, model))
     try:
-        await enqueue(memory, host)
-
-        async def wait_for_background_work():
-            while True:
-                try:
-                    result = await memory.search(host.access, MemoryQuery())
-                except RevisionConflictError:
-                    await asyncio.sleep(0.05)
-                    continue
-                if result.hits:
-                    break
-                await asyncio.sleep(0.05)
-            receipt = await memory.forget(
-                host.access, entry_id=result.hits[0].entry_id, request_id="forget"
-            )
-            while (
-                await memory.get_erasure_status(
-                    host.access, erasure_id=receipt.erasure_id
-                )
-            ).state != "completed":
-                await asyncio.sleep(0.05)
-
-        await asyncio.wait_for(wait_for_background_work(), timeout=5)
-        assert host.calls == ["extraction", "consolidation"]
+        async with asyncio.timeout(5):
+            while not await m.list("auto"):
+                await asyncio.sleep(0.02)
     finally:
-        await memory.stop()
-    assert not memory._runtime.tasks
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    async with sessions.begin() as db:
+        await db.execute(update(Turn).values(expires_at=now() - timedelta(days=1)))
+    await cleanup()
+    async with sessions() as db:
+        assert not await db.scalar(select(Turn))
+    assert await m.list("auto")
+
+
+async def test_reclaim_after_restart_and_reject_stale_writer(sessions):
+    from datetime import timedelta
+
+    from sqlalchemy import update
+
+    from nonebot_plugin_memory.extraction import commit
+    from nonebot_plugin_memory.storage.conversations import claim
+    from nonebot_plugin_memory.storage.models import Dialog, now
+
+    m = memory(Model())
+    await m.record("c", user="Rust", assistant="ok")
+    first = await claim("c", "c", False)
+    with pytest.raises(ConflictError):
+        await m.extract("c")
+    async with sessions.begin() as db:
+        await db.execute(update(Dialog).values(available=now() - timedelta(seconds=1)))
+    await m.extract("c")
+    with pytest.raises(ConflictError):
+        await commit(first, [], [], False)
+    assert len(await m.list("c")) == 1
+
+
+async def test_failed_batch_does_not_block_another_conversation():
+    m = memory(Model())
+    await m.record("bad", user="no evidence", assistant="ok")
+    await m.record("good", user="Rust", assistant="ok")
+    with pytest.raises(ValueError):
+        await m.extract("bad")
+    assert await pending(m.config) == [("good", "good")]
+    await m.extract("good")
+    assert not await m.list("bad") and len(await m.list("good")) == 1

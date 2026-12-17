@@ -6,29 +6,15 @@ import secrets
 import shutil
 import socket
 import subprocess
-from dataclasses import replace
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import nonebot_plugin_orm as orm
 import pytest
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
-from sqlalchemy import URL, func, select
+from conftest import migrate
+from sqlalchemy import URL
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from test_jobs import _migration_modules
 
-from nonebot_plugin_memory import (
-    Memory,
-    MemoryAccess,
-    MemoryConfig,
-    MemoryScope,
-    Turn,
-    TurnSegment,
-)
-from nonebot_plugin_memory.storage.models import EntryRow, JobRow, TraceRow, TurnRow
-from nonebot_plugin_memory.tasks import claim
-from nonebot_plugin_memory.traces.streams import seal_idle
+from nonebot_plugin_memory import Memory, MemoryConfig
 
 
 @pytest.fixture
@@ -45,10 +31,7 @@ def pg_workspace(tmp_path):
     try:
         yield folder
     finally:
-        if (
-            folder.resolve() == root / name
-            and not (folder / "pgdata" / "postmaster.pid").exists()
-        ):
+        if folder.resolve() == root / name and not (folder / "pgdata" / "postmaster.pid").exists():
             shutil.rmtree(folder)
 
 
@@ -113,133 +96,19 @@ def postgres_url(pg_workspace):
             pg("pg_ctl", "-w", "-m", "fast", "stop")
 
 
-def migrate(connection, *, upgrade):
-    modules = _migration_modules()
-    with Operations.context(MigrationContext.configure(connection)):
-        for module in modules if upgrade else reversed(modules):
-            if upgrade:
-                module.upgrade()
-            else:
-                module.downgrade()
-
-
 @pytest.mark.asyncio
-async def test_postgres_migrations_and_competing_writers(postgres_url, monkeypatch):
+async def test_atomic_scope_and_search(postgres_url, monkeypatch):
     engine = create_async_engine(postgres_url)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
-    monkeypatch.setattr(orm, "get_session", sessions)
-    now = datetime.now(timezone.utc)
-    scope = MemoryScope("tenant", "scope")
-    access = MemoryAccess(
-        "person",
-        "c",
-        ("person",),
-        (scope,),
-        (scope,),
-        frozenset({"remember", "record_turn", "forget"}),
-        "v1",
-        "g",
-        now + timedelta(hours=1),
-        "c",
-    )
-
-    class Policy:
-        async def check(self, access, *, action, scope):
-            pass
-
-    memory = Memory(
-        config=MemoryConfig(
-            memory_digest_key="test",
-            memory_retention={"trace_days": 30},
-            memory_worker={"poll_seconds": 300},
-        )
-    )
-    memory.use_access_policy(Policy())
     try:
-        async with engine.begin() as conn:
-            await conn.run_sync(migrate, upgrade=True)
-        await memory.start()
-
-        async def write():
-            return await memory.remember(
-                access,
-                target=scope,
-                memory_key="key",
-                category="fact",
-                content="Rust",
-                request_id="same",
-            )
-
-        entries = await asyncio.gather(*(write() for _ in range(6)))
-        assert len({(entry.entry_id, entry.revision) for entry in entries}) == 1
-        async with sessions() as session:
-            assert await session.scalar(select(func.count()).select_from(EntryRow)) == 1
-        turn = Turn(
-            "t",
-            "event",
-            "user",
-            "person",
-            access.audience,
-            now,
-            (TurnSegment("text", "one"),),
+        async with engine.begin() as connection:
+            await connection.run_sync(migrate)
+        monkeypatch.setattr(orm, "get_session", async_sessionmaker(engine, expire_on_commit=False))
+        memory = Memory(MemoryConfig())
+        rows = await asyncio.gather(
+            *(memory.remember("project", f"connection timeout {i}", key="error") for i in range(6))
         )
-        receipt = await memory.record_turn(access, turn, target=scope, request_id="t")
-        async with sessions.begin() as session:
-            trace = await session.get(TraceRow, receipt.trace_id)
-            trace.last_active_at = now - timedelta(hours=1)
-        assert sum(await asyncio.gather(seal_idle(memory), seal_idle(memory))) == 1
-        # A competing append either wins the old stream or enters a new one, never both.
-        next_turn = replace(turn, turn_id="next", source_event_id="next-event")
-        opened = await memory.record_turn(
-            access, next_turn, target=scope, request_id="open"
-        )
-        async with sessions.begin() as session:
-            (await session.get(TraceRow, opened.trace_id)).last_active_at = (
-                now - timedelta(hours=1)
-            )
-        racing = replace(turn, turn_id="race", source_event_id="race-event")
-        sealed, added = await asyncio.gather(
-            seal_idle(memory),
-            memory.record_turn(access, racing, target=scope, request_id="race"),
-        )
-        async with sessions() as session:
-            old = await session.get(TraceRow, opened.trace_id)
-            assert (
-                await session.scalars(
-                    select(TurnRow.trace_id).where(TurnRow.turn_id == "race")
-                )
-            ).one() == added.trace_id
-            if sealed:
-                assert old.status == "sealed" and old.revision == 1
-                assert added.trace_id != old.trace_id and added.sequence == 1
-            else:
-                assert old.status == "open" and old.revision == 2
-                assert added.trace_id == old.trace_id and added.sequence == 2
-        from nonebot_plugin_memory.tasks.retention import sweep
-
-        await sweep(memory)
-        await memory.forget(access, entry_id=entries[0].entry_id, request_id="forget")
-
-        async def take(owner):
-            async with sessions.begin() as db:
-                return await claim(
-                    db,
-                    owner=owner,
-                    now=datetime.now(timezone.utc),
-                    duration=timedelta(seconds=30),
-                )
-
-        leases = await asyncio.gather(*(take(str(i)) for i in range(6)))
-        assert sum(lease is not None for lease in leases) == 1
-        async with sessions() as session:
-            assert (
-                await session.scalar(
-                    select(JobRow.attempts).where(JobRow.kind == "erasure")
-                )
-                == 1
-            )
-        async with engine.begin() as conn:
-            await conn.run_sync(migrate, upgrade=False)
+        assert len({row.id for row in rows}) == 1
+        for mode in ("fulltext", "keyword"):
+            assert (await memory.search("project", "timeout", mode=mode))[0].id == rows[0].id
     finally:
-        await memory.stop()
         await engine.dispose()

@@ -5,24 +5,7 @@ from tarina.lang.model import LangItem, LangModel
 
 
 class NbpMemoryError:
-    invalid_evidence: LangItem = LangItem("nbp-memory", "error.invalid_evidence")
-    retrieval_unavailable: LangItem = LangItem(
-        "nbp-memory", "error.retrieval_unavailable"
-    )
-    context_render: LangItem = LangItem("nbp-memory", "error.context_render")
-    extension_unavailable: LangItem = LangItem(
-        "nbp-memory", "error.extension_unavailable"
-    )
     memory_not_ready: LangItem = LangItem("nbp-memory", "error.memory_not_ready")
-    access_denied: LangItem = LangItem("nbp-memory", "error.access_denied")
-    storage: LangItem = LangItem("nbp-memory", "error.storage")
-    invalid_configuration: LangItem = LangItem(
-        "nbp-memory", "error.invalid_configuration"
-    )
-    revision_conflict: LangItem = LangItem("nbp-memory", "error.revision_conflict")
-    idempotency_conflict: LangItem = LangItem(
-        "nbp-memory", "error.idempotency_conflict"
-    )
 
 
 class NbpMemoryPlugin:

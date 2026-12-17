@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "nonebot-plugin-memory"
-version = "0.1.0"
-description = "Host-managed long-term memory, retrieval and Skill corrections for NoneBot2 agents"
+version = "0.2.0"
+description = "Long-term memory, retrieval and conversation learning for NoneBot2 agents"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -38,14 +38,9 @@ test = [
     "pytest>=8",
     "pytest-asyncio>=0.24",
 ]
-host-test = [
-    "openai>=3,<4",
-    "openai-agents==0.27.0",
-    "pydantic-ai-slim==2.81.0",
-]
 
 [tool.hatch.build.targets.sdist]
-include = ["/src", "/tests", "/examples", "/docs", "/README.md", "/LICENSE", "/pyproject.toml"]
+include = ["/src", "/tests", "/tools", "/examples", "/docs", "/README.md", "/LICENSE", "/pyproject.toml"]
 exclude = ["**/.gitkeep"]
 
 [tool.hatch.build.targets.wheel]
@@ -54,10 +49,10 @@ exclude = ["**/.gitkeep"]
 
 [tool.pytest.ini_options]
 asyncio_default_fixture_loop_scope = "function"
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 
 [tool.ruff]
-line-length = 88
+line-length = 120
 target-version = "py311"
 
 [tool.ruff.lint]
@@ -67,4 +62,3 @@ ignore = ["E501", "UP017"]
 
 [tool.ruff.lint.per-file-ignores]
 "src/nonebot_plugin_memory/__init__.py" = ["E402"]
-"tests/plugin_lifespan.py" = ["E402"]

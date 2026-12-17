@@ -2,21 +2,12 @@
   "$schema": "./.lang.schema.json",
   "nbp-memory": {
     "error": {
-      "invalid_evidence": "The supplied evidence could not be validated.",
-      "retrieval_unavailable": "The requested retrieval mode is unavailable.",
-      "context_render": "Required memory context could not be rendered safely.",
-      "extension_unavailable": "A required memory extension is unavailable.",
-      "memory_not_ready": "Memory is not ready.",
-      "access_denied": "The requested operation is not permitted.",
-      "storage": "The memory storage operation failed.",
-      "invalid_configuration": "The memory plugin configuration is invalid.",
-      "revision_conflict": "The memory changed while this operation was in progress.",
-      "idempotency_conflict": "The request ID was already used with different input."
+      "memory_not_ready": "Memory is not ready."
     },
     "plugin": {
       "name": "Memory",
       "description": "Long-term memory, retrieval, and context assembly for host plugins.",
-      "usage": "Require \"nonebot_plugin_memory\", configure its access policy through get_memory(), then call the memory APIs."
+      "usage": "Require nonebot_plugin_memory and call get_memory() to manage long-term memories."
     }
   }
 }
